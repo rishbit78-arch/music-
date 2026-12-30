@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Моя музыка</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:light;--bg:#fff;--fg:#111;--mut:#8a8a8e;--line:#e5e5ea;--card:#f2f2f7;--red:#fa2d48}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#000;--fg:#fff;--line:#2c2c2e;--card:#1c1c1e}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;padding:16px 16px 110px;background:var(--bg);color:var(--fg);font-family:-apple-system,system-ui,sans-serif}
+h1{font-size:32px;margin:8px 0}
+button,.add{border:0;background:none;color:var(--red);font:600 17px system-ui;min-height:44px;min-width:44px;cursor:pointer}
+.add{display:block;position:relative;background:var(--card);border-radius:12px;text-align:center;line-height:44px;margin:10px 0}
+.add input{position:absolute;inset:0;opacity:0;width:100%}
+#q{width:100%;border:0;border-radius:10px;background:var(--card);color:var(--fg);padding:11px;font-size:16px}
+ul{list-style:none;padding:0}
+li{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:6px 0;cursor:pointer}
+.art{flex:0 0 48px;height:48px;border-radius:8px;background:linear-gradient(135deg,#ff7a8a,#7b4dff);display:grid;place-items:center;color:#fff;font-size:22px}
+.meta{flex:1;min-width:0}.meta div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--mut);font-size:14px}
+li.cur .meta div:first-child{color:var(--red)}
+#mini{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;background:var(--card);border-radius:16px;padding:8px;box-shadow:0 4px 20px #0004}
+#full{position:fixed;inset:0;background:var(--bg);padding:16px 28px;display:flex;flex-direction:column;justify-content:center;gap:14px;text-align:center;overflow:auto}
+#full .art{flex:none;width:min(75vw,40vh);height:min(75vw,40vh);margin:auto;font-size:90px;border-radius:18px;transform:scale(.85);transition:.3s}
+.playing #full .art{transform:scale(1)}
+input[type=range]{width:100%;accent-color:var(--red)}
+.row{display:flex;justify-content:space-around;align-items:center}.row button{color:var(--fg);font-size:30px}
+.row button.on{color:var(--red);background:var(--card);border-radius:10px}
+.time{display:flex;justify-content:space-between;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<h1>Медиатека</h1>
+<input id="q" type="search" placeholder="Поиск по вашей музыке">
+<label class="add">+ Добавить музыку<input type="file" id="file" accept="audio/*" multiple></label>
+<ul id="list"></ul>
+<div id="mini"><div class="art">♪</div><div class="meta" id="open"><div id="mt">Не играет</div></div><button id="mplay" aria-label="Играть или пауза">▶</button></div>
+<div id="full" hidden>
+<button id="close">⌄ Свернуть</button>
+<div class="art">♪</div>
+<h2 id="title">Не играет</h2>
+<input type="range" id="seek" value="0" max="100" aria-label="Перемотка">
+<div class="time"><span id="now">0:00</span><span id="dur">0:00</span></div>
+<div class="row"><button id="prev" aria-label="Назад">⏮</button><button id="play" aria-label="Играть или пауза">▶</button><button id="next" aria-label="Вперёд">⏭</button></div>
+<div class="row"><button id="shuf" aria-label="Перемешать">🔀</button><button id="rep" aria-label="Повторять трек">🔂</button></div>
+</div>
+<script>
+const $=id=>document.getElementById(id), audio=new Audio();
+let tracks=[], cur=-1, shuffle=false, db, url;
+window.Telegram?.WebApp?.ready(); window.Telegram?.WebApp?.expand();
+
+const fmt=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
+const store=()=>db.transaction('t','readwrite').objectStore('t');
+
+function draw(){
+  $('list').innerHTML='';
+  const q=$('q').value.toLowerCase();
+  tracks.forEach((t,i)=>{
+    if(!t.name.toLowerCase().includes(q)) return;
+    const li=document.createElement('li');
+    li.innerHTML='<div class="art">♪</div><div class="meta"><div></div><div class="sub"></div></div><button aria-label="Удалить">✕</button>';
+    const [a,...r]=t.name.split(' - '), d=li.querySelectorAll('.meta div');
+    d[0].textContent=r.join(' - ')||a; d[1].textContent=r.length?a:'Неизвестный исполнитель';
+    li.onclick=()=>load(i);
+    li.querySelector('button').onclick=e=>{e.stopPropagation(); if(confirm('Удалить трек?')) remove(i)};
+    if(i===cur) li.className='cur';
+    $('list').append(li);
+  });
+}
+function load(i){
+  cur=i; URL.revokeObjectURL(url); url=URL.createObjectURL(tracks[i].file);
+  audio.src=url; audio.play().catch(()=>{});
+  $('title').textContent=$('mt').textContent=tracks[i].name; draw();
+}
+function step(d){
+  if(!tracks.length) return;
+  let i=(cur+d+tracks.length)%tracks.length;
+  if(shuffle && tracks.length>1) do{i=Math.floor(Math.random()*tracks.length)}while(i===cur);
+  load(i);
+}
+function remove(i){
+  if(db) store().delete(tracks[i].id);
+  tracks.splice(i,1);
+  if(i===cur){audio.pause(); audio.removeAttribute('src'); cur=-1; $('title').textContent=$('mt').textContent='Не играет'}
+  else if(i<cur) cur--;
+  draw();
+}
+$('file').onchange=e=>{
+  [...e.target.files].forEach(file=>{
+    const t={id:Date.now()+Math.random(), name:file.name.replace(/\.[^.]+$/,''), file};
+    tracks.push(t); if(db) store().put(t);
+  });
+  e.target.value=''; draw();
+};
+$('play').onclick=()=>{
+  if(cur<0) return tracks.length&&load(0);
+  audio.paused?audio.play():audio.pause();
+};
+$('mplay').onclick=$('play').onclick;
+$('q').oninput=draw;
+$('open').onclick=()=>$('full').hidden=false;
+$('close').onclick=()=>$('full').hidden=true;
+$('prev').onclick=()=>step(-1);
+$('next').onclick=()=>step(1);
+$('shuf').onclick=e=>{shuffle=!shuffle; e.target.classList.toggle('on',shuffle)};
+$('rep').onclick=e=>{audio.loop=!audio.loop; e.target.classList.toggle('on',audio.loop)};
+audio.onplay=()=>{document.body.classList.add('playing'); $('play').textContent=$('mplay').textContent='⏸'};
+audio.onpause=()=>{document.body.classList.remove('playing'); $('play').textContent=$('mplay').textContent='▶'};
+audio.onended=()=>step(1);
+audio.ontimeupdate=()=>{
+  $('now').textContent=fmt(audio.currentTime); $('dur').textContent=fmt(audio.duration);
+  $('seek').value=audio.currentTime/audio.duration*100||0;
+};
+$('seek').oninput=e=>{if(audio.duration) audio.currentTime=e.target.value/100*audio.duration};
+
+try{
+  const r=indexedDB.open('kasseta',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('t',{keyPath:'id'});
+  r.onsuccess=()=>{db=r.result; store().getAll().onsuccess=e=>{tracks=e.target.result.concat(tracks); draw()}};
+}catch(e){}
+</script>
+</body>
+</html>
